@@ -2,14 +2,14 @@
   <v-card class="pa-4 mb-4" elevation="1">
     <v-card-title class="px-0 pt-0 text-h6 d-flex align-center ga-2 text-primary">
       <v-icon icon="mdi-filter-variant"></v-icon>
-      Filtros de Consulta
+      Filtros de Consulta (API)
     </v-card-title>
 
     <v-row dense>
       <v-col cols="12" md="6">
         <v-text-field
-          :model-value="filtros.buscaGeral"
-          @update:model-value="atualizar('buscaGeral', $event)"
+          :model-value="filtros.busca"
+          @update:model-value="atualizar('busca', $event)"
           label="Busca Geral (Modelo, Placa, Proprietário ou Cidade)"
           prepend-inner-icon="mdi-magnify"
           placeholder="Digite para buscar..."
@@ -21,9 +21,11 @@
 
       <v-col cols="12" sm="6" md="3">
         <v-select
-          :model-value="filtros.tipoServico"
-          @update:model-value="atualizar('tipoServico', $event)"
-          :items="opcoesTiposServico"
+          :model-value="filtros.tipoServicoId"
+          @update:model-value="atualizar('tipoServicoId', $event)"
+          :items="tiposDeServico"
+          item-title="nome"
+          item-value="id"
           label="Tipo de Serviço"
           prepend-inner-icon="mdi-wrench"
           variant="outlined"
@@ -34,8 +36,8 @@
 
       <v-col cols="12" sm="6" md="3">
         <v-select
-          :model-value="filtros.status"
-          @update:model-value="atualizar('status', $event)"
+          :model-value="filtros.concluido"
+          @update:model-value="atualizar('concluido', $event)"
           :items="opcoesStatus"
           item-title="titulo"
           item-value="valor"
@@ -114,17 +116,15 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
-
 const props = defineProps({
   filtros: {
     type: Object,
-    required: true
+    required: true,
   },
   tiposDeServico: {
     type: Array,
-    default: () => []
-  }
+    default: () => [],
+  },
 })
 
 const emit = defineEmits(['update:filtros', 'limpar'])
@@ -132,16 +132,13 @@ const emit = defineEmits(['update:filtros', 'limpar'])
 function atualizar(campo, valor) {
   emit('update:filtros', {
     ...props.filtros,
-    [campo]: valor ?? ''
+    [campo]: campo === 'tipoServicoId' ? (valor ?? null) : (valor ?? ''),
   })
 }
-
-const opcoesTiposServico = computed(() => props.tiposDeServico)
 
 const opcoesStatus = [
   { titulo: 'Todos os Status', valor: 'todos' },
   { titulo: 'Apenas Concluídos', valor: 'concluido' },
-  { titulo: 'Apenas Em Manutenção', valor: 'manutencao' }
+  { titulo: 'Apenas Em Manutenção', valor: 'manutencao' },
 ]
 </script>
-

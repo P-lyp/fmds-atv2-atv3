@@ -7,7 +7,7 @@
           Gerenciamento de Veículos
         </h1>
         <p class="text-body-2 text-grey-darken-1 mb-0">
-          Cadastre, edite, exclua e consulte ordens de serviço no sistema.
+          Cadastre, edite, exclua e filtre ordens de serviço integradas à API.
         </p>
       </div>
 
@@ -23,18 +23,79 @@
       </v-btn>
     </v-sheet>
 
+    <v-card class="pa-4 mb-4" elevation="1">
+      <v-row dense align="center">
+        <v-col cols="12" md="5">
+          <v-text-field
+            v-model="filtros.busca"
+            label="Buscar por modelo, placa, proprietário ou cidade"
+            prepend-inner-icon="mdi-magnify"
+            placeholder="Digite para filtrar..."
+            variant="outlined"
+            density="comfortable"
+            clearable
+            hide-details
+            @update:model-value="agendarBusca"
+          />
+        </v-col>
+
+        <v-col cols="12" sm="6" md="3">
+          <v-select
+            v-model="filtros.tipoServicoId"
+            :items="tiposServico"
+            item-title="nome"
+            item-value="id"
+            label="Tipo de Serviço"
+            prepend-inner-icon="mdi-wrench"
+            variant="outlined"
+            density="comfortable"
+            clearable
+            hide-details
+            @update:model-value="carregarVeiculos"
+          />
+        </v-col>
+
+        <v-col cols="12" sm="6" md="2">
+          <v-select
+            v-model="filtros.concluido"
+            :items="opcoesStatus"
+            item-title="titulo"
+            item-value="valor"
+            label="Status"
+            variant="outlined"
+            density="comfortable"
+            hide-details
+            @update:model-value="carregarVeiculos"
+          />
+        </v-col>
+
+        <v-col cols="12" md="2" class="d-flex justify-end">
+          <v-btn
+            variant="outlined"
+            color="secondary"
+            prepend-icon="mdi-filter-remove-outline"
+            min-height="44"
+            block
+            @click="limparFiltros"
+          >
+            Limpar
+          </v-btn>
+        </v-col>
+      </v-row>
+    </v-card>
+
     <v-card elevation="1">
       <v-data-table
         :headers="headers"
         :items="veiculos"
+        :loading="carregando"
         :items-per-page="10"
         hover
-        no-data-text="Nenhum veículo cadastrado no momento."
+        loading-text="Carregando veículos da API..."
+        no-data-text="Nenhum veículo encontrado."
       >
         <template v-slot:item.placa="{ item }">
-          <v-chip size="small" variant="outlined" color="primary" class="font-weight-bold">
-            {{ item.placa }}
-          </v-chip>
+          <span class="font-weight-bold text-primary">{{ item.placa }}</span>
         </template>
 
         <template v-slot:item.quilometragem="{ item }">
@@ -105,9 +166,9 @@
         <template v-slot:no-data>
           <div class="pa-6 text-center">
             <v-icon icon="mdi-car-off" size="48" color="grey-lighten-1" class="mb-2"></v-icon>
-            <div class="text-body-1 text-grey-darken-1 mb-3">Nenhum veículo encontrado no sistema.</div>
+            <div class="text-body-1 text-grey-darken-1 mb-3">Nenhum veículo encontrado com os filtros atuais.</div>
             <v-btn color="primary" prepend-icon="mdi-plus" min-height="44" @click="abrirModalCadastro">
-              Cadastrar Primeiro Veículo
+              Cadastrar Veículo
             </v-btn>
           </div>
         </template>
@@ -117,6 +178,8 @@
     <FormVeiculoDialog
       v-model="modalFormAberto"
       :veiculo-para-editar="veiculoSelecionado"
+      :tipos-de-servico="tiposServico"
+      :salvando="salvando"
       @salvar="salvarVeiculo"
       @cancelar="fecharModalForm"
     />
@@ -132,7 +195,7 @@
     <v-snackbar
       v-model="snackbar.ativo"
       :color="snackbar.cor"
-      :timeout="3500"
+      :timeout="4000"
       location="top right"
     >
       <div class="d-flex align-center ga-2">
@@ -147,28 +210,46 @@
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { onMounted, ref } from 'vue'
 import {
-  obterVeiculos,
-  adicionarVeiculo,
   atualizarVeiculo,
-  removerVeiculo
-} from '@/services/storage'
+  cadastrarVeiculo,
+  extrairMensagemErro,
+  listarTiposServico,
+  listarVeiculos,
+  removerVeiculo,
+} from '@/services/api'
 import FormVeiculoDialog from '@/components/FormVeiculoDialog.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 
 const veiculos = ref([])
+const tiposServico = ref([])
+const carregando = ref(false)
+const salvando = ref(false)
 const modalFormAberto = ref(false)
 const modalConfirmAberto = ref(false)
 const veiculoSelecionado = ref(null)
 const veiculoParaExcluir = ref(null)
 const mensagemConfirmacao = ref('')
+let buscaTimeout = null
+
+const filtros = ref({
+  busca: '',
+  tipoServicoId: null,
+  concluido: 'todos',
+})
+
+const opcoesStatus = [
+  { titulo: 'Todos', valor: 'todos' },
+  { titulo: 'Concluídos', valor: 'concluido' },
+  { titulo: 'Em Manutenção', valor: 'manutencao' },
+]
 
 const snackbar = ref({
   ativo: false,
   texto: '',
   cor: 'success',
-  icone: 'mdi-check-circle'
+  icone: 'mdi-check-circle',
 })
 
 const headers = [
@@ -177,30 +258,56 @@ const headers = [
   { title: 'Proprietário', key: 'proprietarioNome', align: 'start', sortable: true },
   { title: 'Ano', key: 'ano', align: 'center', sortable: true },
   { title: 'KM', key: 'quilometragem', align: 'end', sortable: true },
-  { title: 'Serviço', key: 'tipoServico', align: 'start', sortable: true },
+  { title: 'Serviço', key: 'tipoServicoNome', align: 'start', sortable: true },
   { title: 'Valor', key: 'valorServico', align: 'end', sortable: true },
   { title: 'Entrada', key: 'dataEntrada', align: 'center', sortable: true },
   { title: 'Cidade/UF', key: 'cidade', align: 'start', sortable: true },
   { title: 'Status', key: 'concluido', align: 'center', sortable: true },
-  { title: 'Ações', key: 'acoes', align: 'end', sortable: false }
+  { title: 'Ações', key: 'acoes', align: 'end', sortable: false },
 ]
 
-function carregarDados() {
-  veiculos.value = obterVeiculos()
+function exibirSnackbar(texto, cor = 'success', icone = 'mdi-check-circle') {
+  snackbar.value = { ativo: true, texto, cor, icone }
 }
 
-onMounted(() => {
-  carregarDados()
-})
-
-function exibirSnackbar(texto, cor = 'success', icone = 'mdi-check-circle') {
-  snackbar.value = {
-    ativo: true,
-    texto,
-    cor,
-    icone
+async function carregarTipos() {
+  try {
+    tiposServico.value = await listarTiposServico()
+  } catch (error) {
+    exibirSnackbar(extrairMensagemErro(error, 'Erro ao carregar tipos de serviço.'), 'error', 'mdi-alert-circle')
   }
 }
+
+async function carregarVeiculos() {
+  carregando.value = true
+  try {
+    veiculos.value = await listarVeiculos(filtros.value)
+  } catch (error) {
+    exibirSnackbar(extrairMensagemErro(error, 'Erro ao carregar veículos.'), 'error', 'mdi-alert-circle')
+  } finally {
+    carregando.value = false
+  }
+}
+
+function agendarBusca() {
+  clearTimeout(buscaTimeout)
+  buscaTimeout = setTimeout(() => {
+    carregarVeiculos()
+  }, 300)
+}
+
+function limparFiltros() {
+  filtros.value = {
+    busca: '',
+    tipoServicoId: null,
+    concluido: 'todos',
+  }
+  carregarVeiculos()
+}
+
+onMounted(async () => {
+  await Promise.all([carregarTipos(), carregarVeiculos()])
+})
 
 function abrirModalCadastro() {
   veiculoSelecionado.value = null
@@ -217,16 +324,23 @@ function fecharModalForm() {
   veiculoSelecionado.value = null
 }
 
-function salvarVeiculo(dados) {
-  if (dados.id) {
-    atualizarVeiculo(dados)
-    exibirSnackbar(`Veículo "${dados.modelo}" atualizado com sucesso!`)
-  } else {
-    adicionarVeiculo(dados)
-    exibirSnackbar(`Veículo "${dados.modelo}" cadastrado com sucesso!`)
+async function salvarVeiculo(dados) {
+  salvando.value = true
+  try {
+    if (dados.id) {
+      await atualizarVeiculo(dados.id, dados)
+      exibirSnackbar(`Veículo "${dados.modelo}" atualizado com sucesso!`)
+    } else {
+      await cadastrarVeiculo(dados)
+      exibirSnackbar(`Veículo "${dados.modelo}" cadastrado com sucesso!`)
+    }
+    fecharModalForm()
+    await carregarVeiculos()
+  } catch (error) {
+    exibirSnackbar(extrairMensagemErro(error, 'Erro ao salvar veículo.'), 'error', 'mdi-alert-circle')
+  } finally {
+    salvando.value = false
   }
-  carregarDados()
-  fecharModalForm()
 }
 
 function confirmarExclusao(item) {
@@ -235,14 +349,18 @@ function confirmarExclusao(item) {
   modalConfirmAberto.value = true
 }
 
-function executarExclusao() {
-  if (veiculoParaExcluir.value) {
-    const modeloNome = veiculoParaExcluir.value.modelo
-    removerVeiculo(veiculoParaExcluir.value.id)
+async function executarExclusao() {
+  if (!veiculoParaExcluir.value) return
+  const modeloNome = veiculoParaExcluir.value.modelo
+  try {
+    await removerVeiculo(veiculoParaExcluir.value.id)
     exibirSnackbar(`Veículo "${modeloNome}" excluído com sucesso!`, 'info', 'mdi-delete-empty')
     veiculoParaExcluir.value = null
     modalConfirmAberto.value = false
-    carregarDados()
+    await carregarVeiculos()
+  } catch (error) {
+    modalConfirmAberto.value = false
+    exibirSnackbar(extrairMensagemErro(error, 'Erro ao excluir veículo.'), 'error', 'mdi-alert-circle')
   }
 }
 
@@ -260,4 +378,3 @@ function formatarData(dataStr) {
   return dataStr
 }
 </script>
-

@@ -94,9 +94,12 @@
             <v-col cols="12" sm="6">
               <v-select
                 label="Tipo de Serviço *"
-                v-model="tipoServico"
-                :error-messages="tipoServicoError"
+                v-model="tipoServicoId"
+                :error-messages="tipoServicoIdError"
                 :items="tiposDeServico"
+                item-title="nome"
+                item-value="id"
+                no-data-text="Nenhum tipo de serviço cadastrado"
                 variant="outlined"
                 density="comfortable"
               />
@@ -117,13 +120,13 @@
               <v-divider class="my-2"></v-divider>
               <div class="text-caption text-grey-darken-1 mb-2 d-flex align-center ga-1">
                 <v-icon icon="mdi-map-marker-outline" size="small"></v-icon>
-                <span>Endereço (busca automática por CEP)</span>
+                <span>Endereço do Proprietário (busca automática via ViaCEP)</span>
               </div>
             </v-col>
 
             <v-col cols="12" sm="4">
               <v-text-field
-                label="CEP (proprietário)"
+                label="CEP"
                 v-model="cep"
                 :loading="carregandoCep"
                 :error-messages="erroCep"
@@ -165,9 +168,9 @@
       <v-divider></v-divider>
 
       <v-card-actions class="bg-grey-lighten-4 pa-3">
-        <v-btn variant="plain" min-height="44" @click="cancelar">Cancelar</v-btn>
+        <v-btn variant="plain" min-height="44" :disabled="salvando" @click="cancelar">Cancelar</v-btn>
         <v-spacer></v-spacer>
-        <v-btn color="primary" variant="elevated" min-height="44" @click="submeter">
+        <v-btn color="primary" variant="elevated" min-height="44" :loading="salvando" @click="submeter">
           {{ isEditing ? 'Salvar Alterações' : 'Cadastrar' }}
         </v-btn>
       </v-card-actions>
@@ -176,36 +179,35 @@
 </template>
 
 <script setup>
-import { ref, computed, watch } from 'vue'
-import { useForm, useField } from 'vee-validate'
+import { computed, ref, watch } from 'vue'
+import { useField, useForm } from 'vee-validate'
 import axios from 'axios'
 
 const props = defineProps({
   modelValue: {
     type: Boolean,
-    default: false
+    default: false,
   },
   veiculoParaEditar: {
     type: Object,
-    default: null
-  }
+    default: null,
+  },
+  tiposDeServico: {
+    type: Array,
+    default: () => [],
+  },
+  salvando: {
+    type: Boolean,
+    default: false,
+  },
 })
 
 const emit = defineEmits(['update:modelValue', 'salvar', 'cancelar'])
 
 const dialogVisivel = computed({
   get: () => props.modelValue,
-  set: (val) => emit('update:modelValue', val)
+  set: (val) => emit('update:modelValue', val),
 })
-
-const tiposDeServico = [
-  'Revisão Geral',
-  'Troca de Óleo',
-  'Freios e Suspensão',
-  'Motor e Câmbio',
-  'Elétrica',
-  'Alinhamento e Balanceamento'
-]
 
 const isEditing = computed(() => !!props.veiculoParaEditar?.id)
 
@@ -235,7 +237,7 @@ const { handleSubmit, resetForm, setValues } = useForm({
     ano(value) {
       const n = Number(value)
       const anoMax = new Date().getFullYear() + 1
-      if (n >= 1950 && n <= anoMax) return true
+      if (Number.isInteger(n) && n >= 1950 && n <= anoMax) return true
       return `Ano deve ser entre 1950 e ${anoMax}.`
     },
     quilometragem(value) {
@@ -250,11 +252,11 @@ const { handleSubmit, resetForm, setValues } = useForm({
       if (value) return true
       return 'Data de entrada é obrigatória.'
     },
-    tipoServico(value) {
+    tipoServicoId(value) {
       if (value) return true
       return 'Selecione o tipo de serviço.'
-    }
-  }
+    },
+  },
 })
 
 const { value: modelo, errorMessage: modeloError } = useField('modelo')
@@ -264,7 +266,7 @@ const { value: ano, errorMessage: anoError } = useField('ano')
 const { value: quilometragem, errorMessage: quilometragemError } = useField('quilometragem')
 const { value: valorServico, errorMessage: valorServicoError } = useField('valorServico')
 const { value: dataEntrada, errorMessage: dataEntradaError } = useField('dataEntrada')
-const { value: tipoServico, errorMessage: tipoServicoError } = useField('tipoServico')
+const { value: tipoServicoId, errorMessage: tipoServicoIdError } = useField('tipoServicoId')
 
 async function buscarCep() {
   const cepLimpo = (cep.value || '').replace(/\D/g, '')
@@ -289,7 +291,7 @@ async function buscarCep() {
       uf.value = resposta.data.uf || ''
       erroCep.value = ''
     }
-  } catch (error) {
+  } catch {
     erroCep.value = 'Falha ao buscar CEP. Verifique a conexão.'
   } finally {
     carregandoCep.value = false
@@ -306,7 +308,7 @@ function sincronizarFormulario() {
       quilometragem: props.veiculoParaEditar.quilometragem,
       valorServico: props.veiculoParaEditar.valorServico,
       dataEntrada: props.veiculoParaEditar.dataEntrada || '',
-      tipoServico: props.veiculoParaEditar.tipoServico || null
+      tipoServicoId: props.veiculoParaEditar.tipoServicoId || null,
     })
     concluido.value = !!props.veiculoParaEditar.concluido
     cep.value = props.veiculoParaEditar.cep || ''
@@ -323,8 +325,8 @@ function sincronizarFormulario() {
         quilometragem: '',
         valorServico: '',
         dataEntrada: new Date().toISOString().substring(0, 10),
-        tipoServico: null
-      }
+        tipoServicoId: null,
+      },
     })
     concluido.value = false
     cep.value = ''
@@ -344,6 +346,15 @@ watch(
   { immediate: true }
 )
 
+watch(tipoServicoId, (novoId) => {
+  if (!isEditing.value && novoId && (valorServico.value === '' || valorServico.value === undefined)) {
+    const selecionado = props.tiposDeServico.find((t) => t.id === novoId)
+    if (selecionado && selecionado.valorBase > 0) {
+      valorServico.value = selecionado.valorBase
+    }
+  }
+})
+
 watch(cep, (novo) => {
   const limpo = (novo || '').replace(/\D/g, '')
   if (limpo.length === 8 && !cidade.value) {
@@ -360,11 +371,11 @@ const submeter = handleSubmit((values) => {
     quilometragem: Number(values.quilometragem),
     valorServico: Number(values.valorServico),
     dataEntrada: values.dataEntrada,
-    tipoServico: values.tipoServico,
+    tipoServicoId: Number(values.tipoServicoId),
     concluido: concluido.value,
-    cep: cep.value,
-    cidade: cidade.value,
-    uf: uf.value
+    cep: cep.value.trim(),
+    cidade: cidade.value.trim(),
+    uf: uf.value.trim().toUpperCase(),
   }
 
   if (isEditing.value) {
@@ -372,7 +383,6 @@ const submeter = handleSubmit((values) => {
   } else {
     emit('salvar', dados)
   }
-  emit('update:modelValue', false)
 })
 
 function cancelar() {
@@ -380,4 +390,3 @@ function cancelar() {
   emit('update:modelValue', false)
 }
 </script>
-
